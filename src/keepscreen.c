@@ -5,6 +5,7 @@
 #include <shellapi.h>
 #include <wtsapi32.h>
 
+#include "keepscreen.h"
 #include "autostart.h"
 #include "keepalive.h"
 #include "resource.h"
@@ -15,6 +16,8 @@
 #define KEEPSCREEN_MUTEX_NAME L"Local\\KeepScreen_SingleInstance_Mutex"
 
 static UINT g_wmTaskbarCreated = 0;
+static BOOL g_embedded = FALSE;
+static UINT g_msgOpen = 0, g_msgPause = 0, g_msgInterval = 0;
 
 static BOOL HasArg(int argc, LPWSTR *argv, LPCWSTR flag) {
     for (int i = 1; i < argc; ++i) {
@@ -182,14 +185,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         return 0;
 
     default:
+        if (msg == g_msgOpen) { StatusWnd_Show(); return 0; }
+        if (msg == g_msgPause) { KeepAlive_SetPaused(!KeepAlive_IsPaused()); Tray_UpdateTooltip(hwnd); StatusWnd_Update(); return 0; }
+        if (msg == g_msgInterval) { IntervalDlg_Show(hwnd); return 0; }
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 }
 
-int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nCmdShow) {
-    (void)hPrevInstance;
-    (void)lpCmdLine;
-    (void)nCmdShow;
+int KeepScreen_Run(HINSTANCE hInstance, BOOL embedded) {
+    g_embedded = embedded;
 
     int cliResult = HandleCliArgs();
     if (cliResult >= 0) {
@@ -202,6 +206,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
         return 0;
     }
 
+    g_msgOpen = RegisterWindowMessageW(KEEPSCREEN_MSG_OPEN);
+    g_msgPause = RegisterWindowMessageW(KEEPSCREEN_MSG_PAUSE);
+    g_msgInterval = RegisterWindowMessageW(KEEPSCREEN_MSG_INTERVAL);
     KeepAlive_Init();
 
     WNDCLASSEXW wc;
@@ -230,7 +237,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
         return 1;
     }
 
-    Tray_Init(hwnd, hInstance);
+    if (!g_embedded) Tray_Init(hwnd, hInstance);
     StatusWnd_Init(hInstance);
 
     MSG msg;
