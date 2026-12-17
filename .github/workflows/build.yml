@@ -1,11 +1,10 @@
-name: Build KeepScreen
+name: build
 
 on:
   push:
     branches: [main, master]
     tags: ["v*"]
   pull_request:
-    branches: [main, master]
   workflow_dispatch:
 
 permissions:
@@ -14,16 +13,24 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup MSYS2 UCRT64
-        uses: msys2/setup-msys2@v2
+      - name: Read version and check the tag
+        id: ver
+        shell: pwsh
+        run: |
+          $m = Select-String -Path res/app.rc -Pattern 'FILEVERSION\s+(\d+),(\d+),(\d+),(\d+)'
+          if (-not $m) { throw 'FILEVERSION not found in res/app.rc' }
+          $g = $m.Matches[0].Groups
+          $v = "$($g[1].Value).$($g[2].Value).$($g[3].Value)"
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $tag = $env:GITHUB_REF_NAME.TrimStart('v')
+            if ($tag -ne $v) { throw "Tag v$tag does not match FILEVERSION $v in res/app.rc" }
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: false
@@ -37,34 +44,22 @@ jobs:
           make clean
           make
 
-      - name: Build Windows Installer (Inno Setup)
+      - name: Collect the exe
+        shell: pwsh
         run: |
-          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
-          if (-not $iscc) {
-            $defaultPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-            if (Test-Path $defaultPath) {
-              $iscc = $defaultPath
-            } else {
-              choco install innosetup -y
-              $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-            }
-          } else {
-            $iscc = $iscc.Source
-          }
-          & $iscc "installer\KeepScreen.iss"
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item build/KeepScreen.exe out/KeepScreen.exe
+          Get-ChildItem out | Format-Table Name, Length
 
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: KeepScreen-Windows
-          path: |
-            build/KeepScreen.exe
-            dist/KeepScreen-Setup.exe
+          name: KeepScreen-${{ steps.ver.outputs.version }}
+          path: out/KeepScreen.exe
+          if-no-files-found: error
 
-      - name: Create GitHub Release
+      - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            build/KeepScreen.exe
-            dist/KeepScreen-Setup.exe
+          files: out/KeepScreen.exe
+          generate_release_notes: true
